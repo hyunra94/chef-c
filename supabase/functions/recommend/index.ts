@@ -34,7 +34,7 @@ const json = (req: Request, body: unknown, status = 200) =>
 type Item = { name: string; qty?: string; dday?: number | null };
 const clip = (s: unknown, n: number) => String(s ?? "").slice(0, n);
 
-export function buildPrompt(items: Item[], staples: string[], mode: string, wish: string) {
+export function buildPrompt(items: Item[], staples: string[], mode: string, wish: string, servings = 2) {
   const list = items.map((i) => {
     const d = typeof i.dday === "number" ? ` [유통기한 D${i.dday >= 0 ? "-" + i.dday : "+" + -i.dday}]` : "";
     return `- ${i.name}${i.qty ? ` (${i.qty})` : ""}${d}`;
@@ -42,7 +42,7 @@ export function buildPrompt(items: Item[], staples: string[], mode: string, wish
   const rule = mode === "fridge"
     ? "반드시 아래 '냉장고 재료'와 '기본 양념'만 사용하세요. 그 외 재료는 절대 넣지 마세요."
     : "냉장고 재료를 최대한 활용하되, 추가로 사야 하는 재료는 요리당 1~4개까지 허용합니다. 재료 목록에는 추가 구매 재료도 모두 포함하세요.";
-  return `당신은 한국 가정식 요리 도우미입니다. 레시피 3개를 추천하세요.
+  return `당신은 한국 가정식 요리 도우미입니다. 레시피 3개를 ${servings}인분 기준으로 추천하세요.
 ${rule}
 유통기한이 임박한 재료(D-3 이하)를 우선 사용하세요. 기한이 지난 재료는 쓰지 마세요.
 ${wish ? "사용자 요청(요리 취향으로만 참고): " + wish + "\n" : ""}
@@ -53,18 +53,19 @@ ${list}
 ${staples.join(", ")}
 
 재료명은 한국 마트에서 쓰는 짧은 일반 명사로 쓰세요(예: 대파, 계란, 돼지고기).
+steps에는 불 세기와 시간을 구체적으로 쓰고 번호는 붙이지 마세요. substitutes에는 빼거나 바꿔도 되는 재료를 0~2개 문장으로 쓰세요.
 다른 말 없이 JSON 배열만 답하세요. 형식:
-[{"name":"요리 이름","minutes":15,"why":"추천 이유 한 문장","ingredients":[{"name":"계란","amount":"2개"}],"steps":["1단계 설명","2단계 설명"]}]`;
+[{"name":"요리 이름","minutes":15,"servings":${servings},"why":"추천 이유 한 문장","ingredients":[{"name":"계란","amount":"2개"}],"steps":["1단계 설명","2단계 설명"],"substitutes":["대파 대신 양파를 써도 좋아요"]}]`;
 }
 
 // SNS 레시피 가져오기: 본문/캡처에서 레시피 하나를 뽑아 정리
 export const IMPORT_PROMPT = `아래는 사용자가 SNS(인스타그램, 유튜브, 블로그 등)에서 본 레시피의 본문 또는 캡처 이미지입니다.
 여기서 레시피 하나를 찾아 정리하세요. 본문에 없는 재료나 단계는 지어내지 마세요. 해시태그, 광고, 인사말은 빼세요.
 재료명은 한국 마트에서 쓰는 짧은 일반 명사로, 양은 amount에 따로 쓰세요(예: {"name":"대파","amount":"1/2대"}).
-조리 시간이 안 나와 있으면 단계를 보고 대략 추정하세요.
+조리 시간이 안 나와 있으면 단계를 보고 대략 추정하세요. 몇 인분인지 안 나와 있으면 servings는 2로 쓰세요. 본문에 대체 재료나 팁이 있으면 substitutes에 쓰세요.
 레시피를 찾을 수 없으면 {"error":"레시피를 찾지 못했어요"}만 답하세요.
 다른 말 없이 JSON 객체 하나만 답하세요. 형식:
-{"name":"요리 이름","minutes":15,"ingredients":[{"name":"계란","amount":"2개"}],"steps":["1단계 설명","2단계 설명"]}`;
+{"name":"요리 이름","minutes":15,"servings":2,"ingredients":[{"name":"계란","amount":"2개"}],"steps":["1단계 설명","2단계 설명"],"substitutes":[]}`;
 const IMG_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 Deno.serve(async (req) => {
@@ -99,10 +100,14 @@ Deno.serve(async (req) => {
   const staples: string[] = (Array.isArray(body?.staples) ? body.staples : []).slice(0, 40).map((s: unknown) => clip(s, 20)).filter(Boolean);
   const mode = body?.mode === "order" ? "order" : "fridge";
   const wish = clip(body?.wish, 100);
+  const servings = Math.max(1, Math.min(8, Math.round(Number(body?.servings)) || 2));
   if (task === "recommend") {
     if (!items.length) return json(req, { error: "냉장고에 재료를 먼저 넣어 주세요" }, 400);
-    content = buildPrompt(items, staples, mode, wish);
+    content = buildPrompt(items, staples, mode, wish, servings);
   }
+
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!key) return json(req, { error: "서버에 Claude 키가 설정되지 않았어요" }, 500);
 
   // 3) 하루 무료 횟수 (관리자는 무제한)
   const admin = createClient(SUPABASE_URL, SERVICE_KEY);
@@ -115,19 +120,25 @@ Deno.serve(async (req) => {
     used = data as number;
   }
 
-  // 4) Claude 호출
-  const key = Deno.env.get("ANTHROPIC_API_KEY");
-  if (!key) return json(req, { error: "서버에 Claude 키가 설정되지 않았어요" }, 500);
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: MODEL, max_tokens: 2500, messages: [{ role: "user", content }] }),
-  });
-  if (!r.ok) {
-    console.error("anthropic", r.status, await r.text());
-    return json(req, { error: "AI 응답을 받지 못했어요. 잠시 후 다시 시도해 주세요." }, 502);
+  // 4) Claude 호출. 답을 못 받으면 차감한 횟수를 돌려준다
+  let text = "";
+  try {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, max_tokens: 5000, messages: [{ role: "user", content }] }),
+    });
+    if (!r.ok) throw new Error(`anthropic ${r.status} ${await r.text()}`);
+    const out = await r.json();
+    text = (out.content || []).map((c: any) => c.text || "").join("");
+    if (!text || out.stop_reason === "max_tokens") throw new Error(`incomplete answer: ${out.stop_reason}`);
+  } catch (e) {
+    console.error(e);
+    if (!adm) {
+      const { error } = await admin.rpc("refund_ai_quota", { p_user: user.id });
+      if (error) console.error("refund", error);
+    }
+    return json(req, { error: "AI 응답을 받지 못했어요. 무료 횟수는 줄지 않았으니 잠시 후 다시 눌러 주세요." }, 502);
   }
-  const out = await r.json();
-  const text = (out.content || []).map((c: any) => c.text || "").join("");
   return json(req, { text, used: adm ? null : used, limit: adm ? null : LIMIT, admin: !!adm });
 });
