@@ -212,7 +212,7 @@
     images = [];
     const id = r?.id || '';
     const d = sheet(id ? '레시피 수정' : '레시피 추가', `${id ? '' : `<form data-f="import" class="box"><h3>본 레시피 가져오기</h3><label class="f">인스타·유튜브·블로그 본문<textarea name="text" maxlength="6000" placeholder="본문을 복사해서 붙여넣으세요"></textarea></label>
-      <button type="button" class="pri" data-a="importApp">AI 앱으로 정리하기</button><button type="button" data-a="plain">AI 없이 글만 나누기</button><p class="hint">캡처만 있으면 비워 두고 AI 앱에서 사진을 첨부하세요.</p>
+      <button type="button" class="pri" data-a="importApp">AI 앱으로 정리하기</button><button type="button" data-a="plain">AI 없이 글만 나누기</button><p class="hint">글이 없는 레시피는 비워 두고 AI 앱에 캡처나 저장한 영상을 첨부하세요. 영상은 Gemini가 잘 읽어요.</p>
       ${apiOn() ? `<label class="f">앱 안에서 정리할 캡처 (최대 3장)<input type="file" name="img" accept="image/jpeg,image/png,image/webp" multiple></label><div class="thumbs"></div><button>앱을 열지 않고 바로 정리하기</button>` : ''}<p class="hint" role="status" id="imSt"></p></form>`}
       <form data-f="recipe" data-id="${id}"><label class="f">요리 이름<input name="name" required maxlength="80"></label>
       <div class="two"><label class="f">인분<input name="servings" type="number" min="1" max="20" required inputmode="numeric"></label><label class="f">시간(분)<input name="minutes" type="number" min="1" max="600" inputmode="numeric"></label></div>
@@ -423,7 +423,7 @@
     },
     importApp(b) {
       const f = b.closest('form'), text = f.elements.text.value.trim();
-      appSheet(AI.IMPORT_PROMPT + (text ? '\n\n[본문]\n' + text : '\n\n캡처 이미지는 이 대화에 첨부할게요.'), (l) => { $$('dialog[open]').pop().close(); useImport(f, l[0]); });
+      appSheet(AI.IMPORT_PROMPT + (text ? '\n\n[본문]\n' + text : '\n\n캡처 이미지나 영상을 이 대화에 첨부할게요. 영상이면 화면 자막과 말소리를 모두 확인해서 정리해 주세요.'), (l) => { $$('dialog[open]').pop().close(); useImport(f, l[0]); });
     },
     apiToggle(b) { ls.set(API_STORE, b.checked ? '1' : '0'); closeAll(); render(); settings(); },
     ai: recommend, aiStop() { S.aiBusy?.abort(); S.aiBusy = null; render(); },

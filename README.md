@@ -1,7 +1,7 @@
-# 냉파 레시피 (chef-c)
+# 냉파 레시피 (chef)
 
 냉장고 재료로 레시피를 추천받고, 부족한 재료는 쿠팡 링크로 바로 주문하는 웹앱.
-https://hyunra.kr/chef-c/
+https://hyunra.kr/chef/
 
 ## 구조
 - **화면**: GitHub Pages (`index.html`, `css/app.css`, `js/`, PWA). 빌드 과정 없음
@@ -37,3 +37,7 @@ Supabase 대시보드 > Edge Functions > Secrets
 insert into public.admins (user_id)
 select id from auth.users where email = '내 이메일';
 ```
+
+## 예전 앱
+- 이 주소에 있던 "냉장고를 부탁해"(2026.06)는 `old` 브랜치에 있음
+- `hyunra.kr/chef-c/`는 이 주소로 넘겨줌
