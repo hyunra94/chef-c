@@ -12,7 +12,7 @@
   };
   const json = (t, d) => { try { return JSON.parse(t) ?? d; } catch { return d; } };
   const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  const HEART = svg('<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.3 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>');
+  const HEART = svg('<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>');
   const TABS = [
     ['today', '오늘', '<path d="M5 11h14a7 7 0 0 1-5 6.700V20h-4v-2.300A7 7 0 0 1 5 11z"/><path d="M9 7.500c0-1.500 1-1.500 1-3M14 7.500c0-1.500 1-1.500 1-3"/>'],
     ['fridge', '냉장고', '<rect x="5" y="2.500" width="14" height="19" rx="3"/><path d="M5 10h14M9 6v1.500M9 13v3"/>'],
@@ -21,7 +21,7 @@
   ];
   const CATS = ['채소', '육류', '해산물', '유제품·달걀', '가공식품', '양념·소스', '기타'];
   const STAPLES = ['소금', '설탕', '후추', '간장', '식용유', '참기름', '다진마늘', '고춧가루', '물'];
-  const KEY_STORE = 'fridge_api_key', MODEL_STORE = 'fridge_claude_model'; // 예전 앱과 같은 이름
+  const KEY_STORE = 'fridge_api_key', MODEL_STORE = 'fridge_claude_model', API_STORE = 'chefc_api', APP_STORE = 'chefc_app'; // 예전 앱과 같은 이름
   const WISHES = ['15분 안에', '매콤하게', '국물 있게', '아이도 먹게'];
 
   const S = {
@@ -48,13 +48,8 @@
     const soon = all.filter((x) => { const d = dday(itemFor(x.name)?.expiry); return d !== null && d >= 0 && d <= 3; }).length;
     return { all, miss, soon };
   }
+  const byDate = (l) => l.slice().sort((a, b) => (dday(a.expiry) ?? 9999) - (dday(b.expiry) ?? 9999) || a.name.localeCompare(b.name, 'ko'));
   const soonItems = () => live().filter((i) => { const d = dday(i.expiry); return d !== null && d <= 3; }).sort((a, b) => dday(a.expiry) - dday(b.expiry));
-  function dChip(exp) {
-    const d = dday(exp);
-    if (d === null) return '';
-    if (d < 0) return `<span class="chip miss">${-d}일 지남</span>`;
-    return `<span class="chip ${d <= 3 ? 'warn' : ''}">${d === 0 ? '오늘까지' : 'D-' + d}</span>`;
-  }
   // 저장 실패를 한곳에서 처리. 실패하면 화면 상태를 바꾸지 않는다
   async function run(fn, done) {
     try { const v = await fn(); if (done) toast(done); return v === undefined ? true : v; }
@@ -77,18 +72,26 @@
   const seg = (a, cur, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) => `<button type="button" data-a="${a}" data-v="${v}" aria-pressed="${v === cur}">${l}</button>`).join('')}</div>`;
   const stepper = (a, n) => `<div class="stepper"><button type="button" data-a="${a}" data-v="-1" aria-label="인분 줄이기" ${n <= 1 ? 'disabled' : ''}>−</button><span>${n}인분</span><button type="button" data-a="${a}" data-v="1" aria-label="인분 늘리기" ${n >= 8 ? 'disabled' : ''}>+</button></div>`;
 
+  // 냉장고 그림. 문에는 얼굴과 한마디, 안에는 재료가 칸칸이 들어간다
+  function fridgeArt(items, more = '') {
+    const first = soonItems().find((i) => dday(i.expiry) >= 0), old = soonItems().find((i) => dday(i.expiry) < 0), n = live().length;
+    const say_ = !n ? '배고파요. 재료를 넣어 주세요' : first ? `${first.name}, ${dday(first.expiry) === 0 ? '오늘까지' : dday(first.expiry) + '일 안에'} 써 주세요!` : old ? `${old.name}, 기한이 지났어요` : '재료가 다 싱싱해요!';
+    const rows = []; for (let i = 0; i < items.length; i += 4) rows.push(items.slice(i, i + 4));
+    return `<div class="fridge"><div class="door">${Art.face(!n ? 'sleep' : first || old ? 'worry' : 'happy')}<p class="bubble">${esc(say_)}</p></div>
+      <div class="inside">${rows.map((l) => `<ul class="shelf">${l.map((i) => { const d = dday(i.expiry); return `<li><button type="button" data-a="ing" data-id="${i.id}">${Art.food(i.name, i.category)}<b>${esc(i.name)}</b>${d === null ? `<small>${esc(i.qty) || '&nbsp;'}</small>` : `<small class="${d < 0 ? 'old' : d <= 3 ? 'soon' : ''}">${d < 0 ? -d + '일 지남' : d === 0 ? '오늘까지' : 'D-' + d}</small>`}</button></li>`; }).join('')}</ul>`).join('') || '<p class="bare">텅 비었어요</p>'}${more}</div></div>`;
+  }
   function card(r, ref) {
     const s = score(r);
-    return `<button type="button" class="recipe" data-a="open" data-ref="${ref}"><h3>${esc(r.name)}</h3>
+    return `<button type="button" class="recipe" data-a="open" data-ref="${ref}">${Art.dish(r.name)}<span class="rtext"><h3>${esc(r.name)}</h3>
       <span class="chips">${s.miss.length ? `<span class="chip miss">${s.miss.length}개 부족</span>` : '<span class="chip ok">바로 가능</span>'}
       ${s.soon ? `<span class="chip warn">임박 재료 ${s.soon}개 사용</span>` : ''}${r.minutes ? `<span class="chip">${r.minutes}분</span>` : ''}</span>
       ${r.why ? `<span class="hint">${esc(r.why)}</span>` : ''}
-      ${s.miss.length ? `<span class="hint">살 것: ${esc(s.miss.map((x) => x.name).join(', '))}</span>` : ''}</button>`;
+      ${s.miss.length ? `<span class="hint">살 것: ${esc(s.miss.map((x) => x.name).join(', '))}</span>` : ''}</span></button>`;
   }
   const picksView = () => (S.picks.length ? `<section><h2>라양이 산 재료</h2><ul class="list">${S.picks.map((p) => `<li><span class="grow"><b>${esc(p.name)}</b><small>${esc(p.category || '')}</small></span><a class="btn" href="${esc(p.link)}" target="_blank" rel="noopener sponsored">쿠팡에서 보기</a></li>`).join('')}</ul>${DISCLOSE}</section>` : '');
   const DISCLOSE = '<p class="hint">이 사이트의 쿠팡 링크는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>';
 
-  const loginView = () => `<section><h2>냉장고에 있는 걸로<br>오늘 뭐 해먹을지 정해요</h2><p class="hint">재료를 넣어 두면 바로 만들 수 있는 요리를 찾고, 모자란 재료는 장보기에 담아 줘요.</p></section>
+  const loginView = () => `<section><div class="fridge"><div class="door">${Art.face('happy')}<p class="bubble">안녕하세요!</p></div><div class="inside"><ul class="shelf">${['계란', '대파', '두부', '우유'].map((x) => `<li><span>${Art.food(x)}</span></li>`).join('')}</ul></div></div><h2>냉장고에 있는 걸로<br>오늘 뭐 해먹을지 정해요</h2><p class="hint">재료를 넣어 두면 바로 만들 수 있는 요리를 찾고, 모자란 재료는 장보기에 담아 줘요.</p></section>
     <section class="card"><h3>로그인</h3>
     ${S.kakao ? '<button type="button" data-a="kakao" style="background:#FEE500;color:#191600;border-color:#FEE500">카카오로 시작하기</button>' : ''}
     <form data-f="login"><label class="f">이메일<input name="email" type="email" required autocomplete="email"></label>
@@ -96,35 +99,36 @@
     <button class="pri">로그인</button><button type="button" class="text" data-a="link">비밀번호 없이 메일로 로그인 링크 받기</button></form>
     <p class="hint" id="loginMsg" role="status">${esc(S.msg)}</p></section>${picksView()}`;
 
+  const apiOn = () => ls.get(API_STORE) === '1'; // 앱 안에서 바로 추천(API 사용). 기본은 꺼짐
   const quotaText = () => (ls.get(KEY_STORE) ? '내 Claude 키로 추천해요' : S.admin ? '무료 횟수 제한 없음' : S.used === null ? '' : `오늘 무료 AI ${Math.max(0, 5 - S.used)}회 남음`);
   const VIEWS = {
     today() {
-      const soon = soonItems(), n = live().length;
+      const n = live().length;
       const mine = S.recipes.map((r) => ({ r, s: score(r) })).filter((x) => x.s.all.length && (S.mode === 'fridge' ? !x.s.miss.length : x.s.miss.length > 0 && x.s.miss.length <= 4))
         .sort((a, b) => b.s.soon - a.s.soon || a.s.miss.length - b.s.miss.length);
       const ai = S.ai[S.mode].map((r, i) => ({ r, i })).filter((x) => S.mode === 'order' || !score(x.r).miss.length);
       const cut = S.ai[S.mode].length - ai.length;
-      if (!n) return `<section><h2>오늘 뭐 해먹지?</h2><div class="empty">냉장고에 재료를 넣으면 만들 수 있는 요리를 찾아 드려요.<button type="button" class="pri" data-a="tab" data-v="fridge">재료 넣으러 가기</button></div></section>${picksView()}`;
+      if (!n) return `<section><h2>오늘 뭐 해먹지?</h2>${fridgeArt([])}<p class="hint">재료를 넣으면 만들 수 있는 요리를 찾아 드려요.</p><button type="button" class="pri" data-a="tab" data-v="fridge">재료 넣으러 가기</button></section>${picksView()}`;
       return `<section><h2>오늘 뭐 해먹지?</h2>
-        ${soon.length ? `<div class="card"><h3>먼저 써야 해요</h3><div class="chips">${soon.map((i) => `<span class="chip ${dday(i.expiry) < 0 ? 'miss' : 'warn'}">${esc(i.name)} ${dday(i.expiry) < 0 ? -dday(i.expiry) + '일 지남' : dday(i.expiry) === 0 ? '오늘까지' : 'D-' + dday(i.expiry)}</span>`).join('')}</div></div>` : ''}
+        ${fridgeArt(byDate(live()).slice(0, 4), n > 4 ? `<button type="button" class="text more" data-a="tab" data-v="fridge">재료 ${n}개 모두 보기</button>` : '')}
         ${seg('mode', S.mode, [['fridge', '있는 재료로만'], ['order', '조금 사서']], '추천 방식')}
         <div class="card"><div class="row between"><h3>AI 추천</h3>${stepper('aiServ', S.servings)}</div>
           <label class="f">원하는 스타일 (선택)<input id="wish" maxlength="100" value="${esc(S.wish)}" placeholder="예: 담백하게, 에어프라이어로"></label>
           <div class="chips">${WISHES.map((w) => `<button type="button" class="chip" style="min-height:36px" data-a="wish" data-v="${w}">${w}</button>`).join('')}</div>
           ${S.aiBusy ? '<p class="loading" role="status">레시피를 고르는 중이에요. 10~30초쯤 걸려요</p><button type="button" data-a="aiStop">그만두기</button>'
-            : `<button type="button" class="pri" data-a="ai">${ai.length ? '다른 요리 추천받기' : '추천받기'}</button>`}
-          <p class="hint" id="quota">${quotaText()}</p>${S.aiErr ? `<p class="err" role="alert">${esc(S.aiErr)}</p>` : ''}</div>
+            : `<button type="button" class="pri" data-a="askApp">AI 앱에 물어보기</button><button type="button" data-a="pasteBack">받은 답 붙여넣기</button>
+              ${apiOn() ? `<button type="button" class="text" data-a="ai">앱을 열지 않고 바로 추천받기</button><p class="hint" id="quota">${quotaText()}</p>` : ''}`}${S.aiErr ? `<p class="err" role="alert">${esc(S.aiErr)}</p>` : ''}</div>
         ${ai.map((x) => card(x.r, 'ai:' + x.i)).join('')}
         ${cut ? `<p class="hint">냉장고에 없는 재료가 들어간 추천 ${cut}개는 뺐어요.</p>` : ''}</section>
         <section><h2>내 레시피 중에서</h2>${mine.map((x) => card(x.r, 'my:' + x.r.id)).join('') || `<div class="empty">${S.mode === 'fridge' ? '지금 재료로 바로 되는 레시피가 없어요.' : '1~4개만 사면 되는 레시피가 없어요.'}</div>`}</section>`;
     },
     fridge() {
-      const list = S.ings.filter((i) => (S.fFilter === 'in' ? i.in_fridge : !i.in_fridge)).sort((a, b) => (dday(a.expiry) ?? 9999) - (dday(b.expiry) ?? 9999) || a.name.localeCompare(b.name, 'ko'));
+      const list = byDate(S.ings.filter((i) => (S.fFilter === 'in' ? i.in_fridge : !i.in_fridge)));
       return `<section><h2>내 냉장고</h2>
         <form data-f="quick"><label class="f" for="quick">재료 넣기</label><div class="row"><input class="grow" id="quick" name="t" required maxlength="500" placeholder="대파 1단, 계란 10개, 두부" autocomplete="off" enterkeyhint="done"><button class="pri">넣기</button></div><p class="hint">쉼표로 나누면 한 번에 여러 개를 넣어요. 유통기한은 재료를 눌러 적어요.</p></form>
         ${seg('fFilter', S.fFilter, [['in', `있는 재료 ${live().length}`], ['out', `다 먹은 재료 ${S.ings.length - live().length}`]], '재료 보기')}
-        ${list.length ? `<ul class="list">${list.map((i) => `<li><button type="button" class="main" data-a="ing" data-id="${i.id}"><b>${esc(i.name)}</b><small>${esc([i.qty, i.category].filter(Boolean).join(' · '))}</small></button>${i.in_fridge ? dChip(i.expiry) : ''}<button type="button" data-a="eat" data-id="${i.id}">${i.in_fridge ? '다 먹음' : '다시 넣기'}</button></li>`).join('')}</ul>`
-          : `<div class="empty">${S.fFilter === 'in' ? '냉장고가 비어 있어요. 위에 재료를 적어 넣어 보세요.' : '다 먹은 재료가 없어요.'}</div>`}</section>
+        ${S.fFilter === 'in' ? fridgeArt(list) : list.length ? `<ul class="list">${list.map((i) => `<li>${Art.food(i.name, i.category)}<button type="button" class="main" data-a="ing" data-id="${i.id}"><b>${esc(i.name)}</b><small>${esc([i.qty, i.category].filter(Boolean).join(' · '))}</small></button><button type="button" data-a="eat" data-id="${i.id}">다시 넣기</button></li>`).join('')}</ul>`
+          : `<div class="empty">다 먹은 재료가 없어요.</div>`}</section>
         <section class="card"><h3>항상 있는 재료</h3><p class="hint">집에 늘 있어서 부족한 재료로 치지 않아요.</p>
         <div class="chips">${S.staples.map((s) => `<span class="chip ok">${esc(s)}<button type="button" data-a="stDel" data-v="${esc(s)}" aria-label="${esc(s)} 빼기">×</button></span>`).join('')}</div>
         <form data-f="staple"><div class="row"><input class="grow" name="t" required maxlength="20" placeholder="예: 맛술" aria-label="항상 있는 재료 추가"><button>추가</button></div></form></section>${picksView()}`;
@@ -136,9 +140,9 @@
     },
     shop() {
       const todo = S.shop.filter((s) => !s.done), done = S.shop.filter((s) => s.done);
-      const row = (s) => `<li class="${s.done ? 'done' : ''}"><input type="checkbox" data-a="check" data-id="${s.id}" ${s.done ? 'checked' : ''} aria-label="${esc(s.name)} 샀어요"><span class="grow"><b>${esc(s.name)}</b><small>${esc([s.amount, s.from_recipe].filter(Boolean).join(' · '))}</small></span>${s.done ? '' : buyLink(s.name)}<button type="button" class="ico" data-a="shopDel" data-id="${s.id}" aria-label="${esc(s.name)} 지우기">×</button></li>`;
+      const row = (s) => `<li class="${s.done ? 'done' : ''}"><input type="checkbox" data-a="check" data-id="${s.id}" ${s.done ? 'checked' : ''} aria-label="${esc(s.name)} 샀어요">${Art.food(s.name)}<span class="grow"><b>${esc(s.name)}</b><small>${esc([s.amount, s.from_recipe].filter(Boolean).join(' · '))}</small></span>${s.done ? '' : buyLink(s.name)}<button type="button" class="ico" data-a="shopDel" data-id="${s.id}" aria-label="${esc(s.name)} 지우기">×</button></li>`;
       return `<section><h2>장보기</h2><form data-f="shop"><div class="row"><input class="grow" name="t" required maxlength="500" placeholder="애호박 1개, 두부" aria-label="살 것 추가" autocomplete="off" enterkeyhint="done"><button class="pri">추가</button></div></form>
-        ${todo.length ? `<ul class="list">${todo.map(row).join('')}</ul>${S.shop.some((s) => !s.done && linkFor(s.name)) ? DISCLOSE : ''}` : `<div class="empty">${done.length ? '다 샀어요!' : '살 것이 없어요. 레시피에서 부족한 재료를 담을 수 있어요.'}</div>`}</section>
+        ${todo.length ? `<ul class="list memo">${todo.map(row).join('')}</ul>${S.shop.some((s) => !s.done && linkFor(s.name)) ? DISCLOSE : ''}` : `<div class="empty">${done.length ? '다 샀어요!' : '살 것이 없어요. 레시피에서 부족한 재료를 담을 수 있어요.'}</div>`}</section>
         ${done.length ? `<section><h3>산 것 ${done.length}개</h3><ul class="list">${done.map(row).join('')}</ul><button type="button" class="pri" data-a="stock">산 것을 냉장고에 넣기</button><button type="button" class="text" data-a="clearDone">넣지 않고 지우기</button></section>` : ''}`;
     },
   };
@@ -147,7 +151,7 @@
     const list = S.recipes.filter((r) => (S.rFilter === 'fav' ? r.favorite : S.rFilter === 'now' ? !score(r).miss.length : true))
       .filter((r) => !q || r.name.toLowerCase().includes(q) || ingsOf(r).some((x) => x.name.toLowerCase().includes(q)));
     if (!list.length) return `<div class="empty">${S.recipes.length ? '찾는 레시피가 없어요.' : '저장한 레시피가 없어요. SNS에서 본 레시피를 붙여넣어 보세요.'}</div>`;
-    return `<ul class="list">${list.map((r) => { const s = score(r); return `<li><button type="button" class="main" data-a="open" data-ref="my:${r.id}"><b>${esc(r.name)}</b><small>${[r.minutes && r.minutes + '분', s.miss.length ? `${s.miss.length}개 부족` : '바로 가능'].filter(Boolean).join(' · ')}</small></button><button type="button" class="ico fav" data-a="fav" data-id="${r.id}" aria-pressed="${!!r.favorite}" aria-label="${esc(r.name)} 즐겨찾기">${HEART}</button></li>`; }).join('')}</ul>`;
+    return `<ul class="list">${list.map((r) => { const s = score(r); return `<li>${Art.dish(r.name)}<button type="button" class="main" data-a="open" data-ref="my:${r.id}"><b>${esc(r.name)}</b><small>${[r.minutes && r.minutes + '분', s.miss.length ? `${s.miss.length}개 부족` : '바로 가능'].filter(Boolean).join(' · ')}</small></button><button type="button" class="ico fav" data-a="fav" data-id="${r.id}" aria-pressed="${!!r.favorite}" aria-label="${esc(r.name)} 즐겨찾기">${HEART}</button></li>`; }).join('')}</ul>`;
   }
   const linkFor = (n) => S.ings.find((i) => i.link && same(i.name, n)) || S.picks.find((p) => same(p.name, n));
   function buyLink(n) {
@@ -178,9 +182,9 @@
   }
   function detail() {
     const { r, serv, ref } = cur, f = serv / (r.servings || 2), s = score(r), ai = ref.startsWith('ai');
-    $('#detail', cur.el).innerHTML = `${r.why ? `<p class="hint">${esc(r.why)}</p>` : ''}
+    $('#detail', cur.el).innerHTML = `<div class="hero">${Art.dish(r.name)}</div>${r.why ? `<p class="hint">${esc(r.why)}</p>` : ''}
       <div class="row between"><h3>재료</h3>${stepper('serv', serv)}</div>
-      <ul class="ings">${s.all.map((x) => { const it = itemFor(x.name), old = it && !isStaple(x.name) && dday(it.expiry) < 0 && it.expiry; return `<li><span class="n">${esc(x.name)}${has(x.name) ? (old ? '<span class="chip warn">기한 지남</span>' : '<span class="chip ok">있음</span>') : '<span class="chip miss">없음</span>'}</span><span class="a">${esc(scale(x.amount, f))}</span></li>`; }).join('')}</ul>
+      <ul class="ings">${s.all.map((x) => { const it = itemFor(x.name), old = it && !isStaple(x.name) && dday(it.expiry) < 0 && it.expiry; return `<li><span class="n">${Art.food(x.name)}${esc(x.name)}${has(x.name) ? (old ? '<span class="chip warn">기한 지남</span>' : '<span class="chip ok">있음</span>') : '<span class="chip miss">없음</span>'}</span><span class="a">${esc(scale(x.amount, f))}</span></li>`; }).join('')}</ul>
       ${s.miss.length ? `<button type="button" data-a="toShop">없는 재료 ${s.miss.length}개 장보기에 담기</button>` : ''}
       ${r.steps?.length ? `<h3>만드는 법${r.minutes ? ` <span class="hint">${r.minutes}분</span>` : ''}</h3><ol class="steps">${r.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>` : ''}
       ${f !== 1 && r.steps?.length ? '<p class="hint">만드는 법에 적힌 분량과 시간은 원래 인분 기준이에요.</p>' : ''}
@@ -193,7 +197,7 @@
   }
 
   function ingForm(i) {
-    sheet(i.name, `<form data-f="ing" data-id="${i.id}"><label class="f">재료 이름<input name="name" required maxlength="60" value="${esc(i.name)}"></label>
+    sheet(i.name, `<div class="hero">${Art.food(i.name, i.category)}<button type="button" data-a="eat" data-id="${i.id}">${i.in_fridge ? '다 먹었어요' : '다시 넣기'}</button></div><form data-f="ing" data-id="${i.id}"><label class="f">재료 이름<input name="name" required maxlength="60" value="${esc(i.name)}"></label>
       <div class="two"><label class="f">수량<input name="qty" maxlength="40" value="${esc(i.qty)}" placeholder="1단, 300g"></label><label class="f">분류<select name="category">${CATS.map((c) => `<option ${c === (i.category || '기타') ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>
       <label class="f">유통기한<input name="expiry" type="date" value="${esc(i.expiry)}"></label>
       <div class="chips">${[[3, '3일 뒤'], [7, '일주일 뒤'], [14, '2주 뒤'], [30, '한 달 뒤']].map(([d, l]) => `<button type="button" class="chip" style="min-height:36px" data-a="exp" data-v="${d}">${l}</button>`).join('')}</div>
@@ -207,8 +211,8 @@
     images = [];
     const id = r?.id || '';
     const d = sheet(id ? '레시피 수정' : '레시피 추가', `${id ? '' : `<form data-f="import" class="box"><h3>본 레시피 가져오기</h3><label class="f">인스타·유튜브·블로그 본문<textarea name="text" maxlength="6000" placeholder="본문을 복사해서 붙여넣으세요"></textarea></label>
-      <label class="f">또는 캡처 이미지 (최대 3장)<input type="file" name="img" accept="image/jpeg,image/png,image/webp" multiple></label><div class="thumbs"></div>
-      <button class="pri">AI로 정리하기</button><button type="button" data-a="plain">AI 없이 글만 나누기</button><p class="hint" role="status" id="imSt">${ls.get(KEY_STORE) || S.admin ? '' : 'AI로 정리하면 무료 횟수를 1회 써요.'}</p></form>`}
+      <button type="button" class="pri" data-a="importApp">AI 앱으로 정리하기</button><button type="button" data-a="plain">AI 없이 글만 나누기</button><p class="hint">캡처만 있으면 비워 두고 AI 앱에서 사진을 첨부하세요.</p>
+      ${apiOn() ? `<label class="f">앱 안에서 정리할 캡처 (최대 3장)<input type="file" name="img" accept="image/jpeg,image/png,image/webp" multiple></label><div class="thumbs"></div><button>앱을 열지 않고 바로 정리하기</button>` : ''}<p class="hint" role="status" id="imSt"></p></form>`}
       <form data-f="recipe" data-id="${id}"><label class="f">요리 이름<input name="name" required maxlength="80"></label>
       <div class="two"><label class="f">인분<input name="servings" type="number" min="1" max="20" required inputmode="numeric"></label><label class="f">시간(분)<input name="minutes" type="number" min="1" max="600" inputmode="numeric"></label></div>
       <label class="f">재료 (한 줄에 하나)<textarea name="ings" required placeholder="대파 1/2대&#10;계란 2개"></textarea></label>
@@ -231,9 +235,10 @@
     sheet('설정', `<p class="hint">${esc(S.user.email || S.user.user_metadata?.name || '카카오 사용자')}로 로그인했어요.</p>
       <div class="box" id="noteBox"><h3>레시피 노트에서 가져오기</h3><p class="hint">hyunra.kr/recipe-note 에 적어 둔 레시피를 옮겨 와요. 이미 있는 이름은 건너뛰고, 원래 내용은 그대로 남아요.</p><button type="button" data-a="note">가져오기</button></div>
       ${oldData().length ? `<div class="box"><h3>예전 앱 재료 ${oldData().length}개</h3><button type="button" data-a="old">내 냉장고로 가져오기</button></div>` : ''}
-      ${DB.demo ? '<p class="hint">실제 앱에는 여기에 Claude 키와 비밀번호 설정이 있어요.</p>' : `<form data-f="key" class="box"><h3>내 Claude API 키 (선택)</h3><p class="hint">키를 넣으면 무료 횟수 제한 없이 써요. 요금은 내 키로 나가요. 키는 이 기기에만 저장되고 Anthropic으로 바로 보내져요.</p>
+      <label class="box row"><input type="checkbox" data-a="apiToggle" ${apiOn() ? 'checked' : ''}><span class="grow"><b>앱을 열지 않고 바로 추천받기</b><small class="meta">API를 써요. 끄면 AI 앱으로만 물어봐요.</small></span></label>
+      ${DB.demo ? '<p class="hint">실제 앱에는 여기에 Claude 키와 비밀번호 설정이 있어요.</p>' : `${apiOn() ? `<form data-f="key" class="box"><h3>내 Claude API 키 (선택)</h3><p class="hint">키를 넣으면 무료 횟수 제한 없이 써요. 요금은 내 키로 나가요. 키는 이 기기에만 저장되고 Anthropic으로 바로 보내져요.</p>
       <input name="key" type="password" autocomplete="off" aria-label="API 키" placeholder="${key ? '저장됨 …' + esc(key.slice(-4)) : 'sk-ant-...'}"><select name="model" aria-label="모델">${AI.MODELS.map(([v, l]) => `<option value="${v}" ${v === model ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <div class="two"><button class="pri">저장</button><button type="button" data-a="keyDel" ${key ? '' : 'disabled'}>키 지우기</button></div></form>
+      <div class="two"><button class="pri">저장</button><button type="button" data-a="keyDel" ${key ? '' : 'disabled'}>키 지우기</button></div></form>` : ''}
       <form data-f="pw" class="box"><h3>비밀번호 정하기·바꾸기</h3><input name="a" type="password" minlength="8" required autocomplete="new-password" placeholder="새 비밀번호 (8자 이상)" aria-label="새 비밀번호"><input name="b" type="password" minlength="8" required autocomplete="new-password" placeholder="한 번 더" aria-label="새 비밀번호 확인"><button>비밀번호 저장</button></form>`}
       <button type="button" data-a="logout">로그아웃</button>`);
   }
@@ -253,7 +258,7 @@
   function cookView() {
     const { r, i, el } = cook, n = r.steps.length, last = i === n - 1, sec = seconds(r.steps[i]);
     $('.cookin', el).innerHTML = `<div><div class="row between"><b>${esc(r.name)}</b><button type="button" class="text" data-a="close">나가기</button></div><div class="bar" style="margin-top:8px"><i style="width:${((i + 1) / n) * 100}%"></i></div></div>
-      <div class="body"><p class="hint">${i + 1} / ${n}</p><p class="say" tabindex="-1">${esc(r.steps[i])}</p>${sec ? `<button type="button" class="timer" data-a="timer" data-i="${i}" data-sec="${sec}"></button>` : ''}<div class="row" id="others"></div></div>
+      <div class="body">${Art.dish(r.name)}<p class="hint">${i + 1} / ${n}</p><p class="say" tabindex="-1">${esc(r.steps[i])}</p>${sec ? `<button type="button" class="timer" data-a="timer" data-i="${i}" data-sec="${sec}"></button>` : ''}<div class="row" id="others"></div></div>
       <div class="nav"><button type="button" data-a="step" data-v="-1" ${i ? '' : 'disabled'}>이전</button><button type="button" class="pri" data-a="${last ? 'cookDone' : 'step'}" data-v="1">${last ? '완성!' : '다음'}</button></div>`;
     tick(); $('.say', el).focus();
   }
@@ -276,7 +281,7 @@
     const r = cook.r; cook.el.close();
     const used = [...new Map(ingsOf(r).filter((x) => !isStaple(x.name)).map((x) => itemFor(x.name)).filter(Boolean).map((i) => [i.id, i])).values()];
     if (!used.length) { closeAll(); toast('맛있게 드세요!'); return; }
-    sheet('맛있게 드세요!', `<form data-f="used"><p>다 쓴 재료가 있으면 골라 주세요. 냉장고에서 빼 둘게요.</p><ul class="list">${used.map((i) => `<li><label class="row grow"><input type="checkbox" name="id" value="${i.id}"><span><b>${esc(i.name)}</b><small>${esc(i.qty)}</small></span></label></li>`).join('')}</ul><button class="pri">정리하기</button></form>`);
+    sheet('맛있게 드세요!', `<form data-f="used"><p>다 쓴 재료가 있으면 골라 주세요. 냉장고에서 빼 둘게요.</p><ul class="list">${used.map((i) => `<li><label class="row grow"><input type="checkbox" name="id" value="${i.id}">${Art.food(i.name, i.category)}<span><b>${esc(i.name)}</b><small>${esc(i.qty)}</small></span></label></li>`).join('')}</ul><button class="pri">정리하기</button></form>`);
   }
 
   /* ===== 데이터 ===== */
@@ -326,15 +331,43 @@
     return out.text;
   }
   const aiError = (e) => ({ quota: `${e?.message} 내일 다시 쓰거나 설정에서 내 Claude 키를 넣을 수 있어요.`, badkey: 'Claude 키가 맞지 않아요. 설정에서 확인해 주세요.', unauthorized: '로그인이 만료됐어요. 다시 로그인해 주세요.', parse: '답을 읽지 못했어요. 한 번 더 눌러 주세요.' }[e?.code] || (e?.code && e.message) || '연결하지 못했어요. 잠시 후 다시 눌러 주세요.');
+  const NO_ITEMS = '쓸 수 있는 재료가 없어요. 유통기한이 지난 재료는 추천에 쓰지 않아요.';
+  const usable = () => live().map((i) => ({ name: i.name, qty: i.qty || '', dday: dday(i.expiry) })).filter((i) => i.dday === null || i.dday >= 0);
+  const keepAi = () => { if (S.user) ls.set(aiKey(), JSON.stringify(S.ai)); };
+
+  /* AI 앱으로 물어보기: 문구를 복사하고 앱을 연 뒤, 복사해 온 답을 카드로 바꾼다 */
+  let asking = null; // {prompt, done(text)}
+  function appSheet(prompt, done, backOnly) {
+    asking = { prompt: prompt && prompt + Apps.TAIL, done };
+    const last = ls.get(APP_STORE), list = Apps.LIST.slice().sort((a, b) => (b.id === last) - (a.id === last));
+    sheet(backOnly ? '받은 답 붙여넣기' : '어떤 앱에 물어볼까요?', `${backOnly ? '' : `<ul class="apps">${list.map((a) => `<li><a class="btn go" data-app="${a.id}" href="${esc(DB.demo ? a.url : Apps.link(a, asking.prompt))}" ${Apps.android() && a.fill && !DB.demo ? '' : 'target="_blank" rel="noopener"'}>${a.name}<i>${Apps.fits(a, asking.prompt) ? '문구가 채워져요' : '열고 붙여넣기'}</i></a>${Apps.android() ? `<a class="btn get" href="${Apps.store(a)}" target="_blank" rel="noopener" aria-label="${a.name} 설치">설치</a>` : ''}</li>`).join('')}</ul>
+      <ol class="how"><li>누르면 요청 문구가 복사되고 앱이 열려요. 칸이 비어 있으면 붙여넣어 보내세요.</li><li>AI가 준 답을 복사해요.</li><li>여기로 돌아와 아래 버튼을 눌러요.</li></ol>
+      <button type="button" class="text" data-a="copyAsk">문구만 복사하기</button>`}
+      <form data-f="back" class="box"><button type="button" class="pri" data-a="clip">복사한 답 가져오기</button><label class="f">또는 직접 붙여넣기<textarea name="t" style="min-height:80px" placeholder="AI가 준 답을 길게 눌러 붙여넣으세요"></textarea></label><button>레시피로 바꾸기</button><p class="err" id="backErr" role="alert"></p></form>`);
+  }
+  function readAnswer(text) {
+    try { const l = AI.parse(text); if (l.length) return l; } catch (e) { if (e.code === 'none') throw e; }
+    const r = RecipeImporter.parse(text); // JSON이 아니면 글에서 찾아본다
+    if (!r || !r.ingredients.length) throw { code: 'parse' };
+    return [AI.clean({ ...r, name: r.title || '이름 없는 요리', ingredients: r.ingredients.map((x) => ({ name: x.name, amount: noteAmount(x) })) })];
+  }
+  function takeAnswer(text) {
+    const err = $('#backErr');
+    if (!text.trim()) return void (err.textContent = 'AI가 준 답을 먼저 복사해 주세요.');
+    if (asking.prompt && text.trim() === asking.prompt.trim()) return void (err.textContent = '아직 요청 문구가 복사돼 있어요. AI가 준 답을 복사한 뒤 다시 눌러 주세요.');
+    try { asking.done(readAnswer(text)); } catch (e) { err.textContent = e?.code === 'none' ? e.message : '답에서 레시피를 찾지 못했어요. 답 전체를 복사했는지 확인해 주세요.'; }
+  }
+  const gotRecommend = (mode) => (l) => { S.mode = mode; S.ai[mode] = l; S.aiErr = ''; keepAi(); closeAll(); render(); toast(`레시피 ${l.length}개를 가져왔어요`); $('[data-ref^="ai:"]')?.scrollIntoView({ block: 'center' }); };
+
   async function recommend() {
     const mode = S.mode; // 기다리는 동안 방식을 바꿔도 결과가 섞이지 않게
-    const items = live().map((i) => ({ name: i.name, qty: i.qty || '', dday: dday(i.expiry) })).filter((i) => i.dday === null || i.dday >= 0);
-    if (!items.length) { S.aiErr = '쓸 수 있는 재료가 없어요. 유통기한이 지난 재료는 추천에 쓰지 않아요.'; return render(); }
+    const items = usable();
+    if (!items.length) { S.aiErr = NO_ITEMS; return render(); }
     const ctl = S.aiBusy = new AbortController(); S.aiErr = ''; render();
     try {
       const list = AI.parse(await ask({ task: 'recommend', items, staples: S.staples, mode, wish: S.wish, servings: S.servings }, AI.buildPrompt(items, S.staples, mode, S.wish, S.servings), ctl.signal));
       if (!list.length) throw { code: 'parse' };
-      S.ai[mode] = list; if (S.user) ls.set(aiKey(), JSON.stringify(S.ai));
+      S.ai[mode] = list; keepAi();
     } catch (e) { if (e?.name !== 'AbortError') { console.error(e); S.aiErr = aiError(e); } }
     if (S.aiBusy === ctl) S.aiBusy = null;
     if (S.tab === 'today') render();
@@ -378,6 +411,22 @@
     mode(b) { S.mode = b.dataset.v; S.aiErr = ''; render(); }, fFilter(b) { S.fFilter = b.dataset.v; render(); }, rFilter(b) { S.rFilter = b.dataset.v; render(); },
     aiServ(b) { S.servings = Math.max(1, Math.min(8, S.servings + +b.dataset.v)); render(); },
     wish(b) { const v = b.dataset.v; if (!S.wish.includes(v)) S.wish = [S.wish, v].filter(Boolean).join(', ').slice(0, 100); $('#wish').value = S.wish; },
+    askApp() {
+      const items = usable();
+      if (!items.length) { S.aiErr = NO_ITEMS; return render(); }
+      appSheet(AI.buildPrompt(items, S.staples, S.mode, S.wish, S.servings), gotRecommend(S.mode));
+    },
+    pasteBack() { appSheet('', gotRecommend(S.mode), true); },
+    async copyAsk(b) { toast(await Apps.copy(asking.prompt, b.closest('dialog')) ? '복사했어요. AI 앱에 붙여넣어 주세요' : '복사하지 못했어요'); },
+    async clip() {
+      let t; try { t = await navigator.clipboard.readText(); } catch { $('#backErr').textContent = '복사한 내용을 바로 읽을 수 없어요. 아래 칸에 붙여넣어 주세요.'; return $('[data-f=back] textarea').focus(); }
+      takeAnswer(t);
+    },
+    importApp(b) {
+      const f = b.closest('form'), text = f.elements.text.value.trim();
+      appSheet(AI.IMPORT_PROMPT + (text ? '\n\n[본문]\n' + text : '\n\n캡처 이미지는 이 대화에 첨부할게요.'), (l) => { $$('dialog[open]').pop().close(); useImport(f, l[0]); });
+    },
+    apiToggle(b) { ls.set(API_STORE, b.checked ? '1' : '0'); closeAll(); render(); settings(); },
     ai: recommend, aiStop() { S.aiBusy?.abort(); S.aiBusy = null; render(); },
     reload() { S.ready = false; render(); return loadAll(); },
     settings, close(b) { b.closest('dialog').close(); }, open(b) { openRecipe(b.dataset.ref); },
@@ -386,7 +435,7 @@
     exp(b) { const d = new Date(); d.setDate(d.getDate() + +b.dataset.v); b.closest('form').elements.expiry.value = d.toLocaleDateString('sv-SE'); },
     async eat(b) {
       const i = byId(S.ings, b.dataset.id);
-      if (await run(async () => swap(S.ings, await DB.update('ingredients', i.id, i.in_fridge ? { in_fridge: false } : { in_fridge: true, expiry: null })), i.in_fridge ? `${i.name} 다 먹었어요` : `${i.name} 다시 넣었어요`)) render();
+      if (await run(async () => swap(S.ings, await DB.update('ingredients', i.id, i.in_fridge ? { in_fridge: false } : { in_fridge: true, expiry: null })), i.in_fridge ? `${i.name} 다 먹었어요` : `${i.name} 다시 넣었어요`)) { closeAll(); render(); }
     },
     async ingDel(b) { if (!sure(b)) return; const id = b.dataset.id; if (await run(() => DB.remove('ingredients', [id]), '삭제했어요')) { S.ings = S.ings.filter((i) => i.id !== id); closeAll(); render(); } },
     async stDel(b) { const l = S.staples.filter((s) => s !== b.dataset.v); if (await run(() => DB.saveStaples(S.user.id, l), `${b.dataset.v} 뺐어요`)) { S.staples = l; render(); } },
@@ -470,7 +519,9 @@
       if (!id) row.source = f.dataset.source || 'mine';
       if (await run(async () => { if (id) swap(S.recipes, await DB.update('recipes', id, row)); else S.recipes.unshift(...await DB.insert('recipes', [row])); }, '레시피를 저장했어요')) { closeAll(); render(); }
     },
+    back(f) { takeAnswer(f.elements.t.value); },
     async import(f) {
+      if (!apiOn()) return;
       const text = f.elements.text.value.trim(), st = $('#imSt');
       if (!text && !images.length) return void (st.textContent = '본문을 붙여넣거나 캡처를 올려 주세요.');
       st.className = 'loading'; st.textContent = '정리하는 중이에요. 10~30초쯤 걸려요';
@@ -497,6 +548,11 @@
   // 저장 중 두 번 눌러도 한 번만 실행
   async function once(el, fn) { if (el.dataset.busy) return; el.dataset.busy = 1; try { await fn(); } finally { delete el.dataset.busy; } }
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && !b.disabled && A[b.dataset.a]) once(b, () => A[b.dataset.a](b)); });
+  document.addEventListener('click', (e) => { // 앱 열기: 복사만 하고 이동은 링크가 하게 둔다
+    const a = e.target.closest('[data-app]'); if (!a) return;
+    ls.set(APP_STORE, a.dataset.app);
+    Apps.copy(asking.prompt, a.closest('dialog')).then((ok) => toast(ok ? '요청 문구를 복사했어요' : '복사하지 못했어요. 문구만 복사하기를 눌러 주세요'));
+  });
   document.addEventListener('submit', (e) => { const f = e.target.closest('[data-f]'); if (!f) return; e.preventDefault(); const b = $('button:not([type=button])', f); once(f, async () => { if (b) b.disabled = true; try { await F[f.dataset.f](f); } finally { if (b) b.disabled = false; } }); });
   document.addEventListener('input', (e) => { if (e.target.id === 'q') { S.q = e.target.value; $('#rlist').innerHTML = recipeRows(); } if (e.target.id === 'wish') S.wish = e.target.value; });
   document.addEventListener('change', async (e) => {

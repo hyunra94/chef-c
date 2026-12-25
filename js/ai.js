@@ -48,12 +48,12 @@ steps에는 불 세기와 시간을 구체적으로 쓰고 번호는 붙이지 �
   }
   // 답에서 JSON만 꺼내 정리
   function parse(text) {
-    let t = String(text || '').trim();
-    const f = t.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (f) t = f[1];
-    const s = t.search(/[[{]/), e = Math.max(t.lastIndexOf(']'), t.lastIndexOf('}'));
+    const raw = String(text || ''), tries = [raw.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1], raw.slice(raw.search(/\[\s*\{/)), raw.slice(raw.indexOf('{'))];
     let d;
-    try { d = JSON.parse(t.slice(s, e + 1)); } catch { throw { code: 'parse' }; }
+    for (const t of tries.filter(Boolean).flatMap((x) => [x, x.replace(/[“”]/g, '"')])) {
+      try { d = JSON.parse(t.slice(t.search(/[[{]/), Math.max(t.lastIndexOf(']'), t.lastIndexOf('}')) + 1)); break; } catch { /* 다음 방법 */ }
+    }
+    if (!d || typeof d !== 'object') throw { code: 'parse' };
     if (d && d.error) throw { code: 'none', message: String(d.error) };
     if (!Array.isArray(d)) d = d.recipes || [d];
     return d.filter((r) => r && r.name).map(clean);
