@@ -34,10 +34,6 @@ const DB = (() => {
       return { ings, recipes, shop, staples: pan ? pan.staples : null, admin: admin === true };
     },
     picks: async () => ok(await sb.from('picks').select('*').order('name')) || [],
-    async usedToday(uid) {
-      const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
-      return ok(await sb.from('ai_usage').select('count').eq('user_id', uid).eq('day', day).maybeSingle())?.count || 0;
-    },
     insert: async (table, rows) => ok(await sb.from(table).insert(rows).select()),
     update: async (table, id, patch) => ok(await sb.from(table).update(patch).eq('id', id).select().single()),
     remove: async (table, ids) => ok(await sb.from(table).delete().in('id', ids)),
@@ -45,7 +41,7 @@ const DB = (() => {
     // 레시피 노트 앱이 서버에 저장해 둔 내용
     noteData: async (uid) => ok(await sb.from('recipenote_data').select('data').eq('user_id', uid).maybeSingle())?.data || null,
 
-    async askFree(body, signal) {
+    async askServer(body, signal) {
       const { data: { session } } = await sb.auth.getSession();
       if (!session) throw { code: 'unauthorized' };
       const res = await fetch(`${URL_}/functions/v1/recommend`, {

@@ -1,11 +1,10 @@
-// 냉파 레시피 - AI 레시피 추천 + SNS 레시피 가져오기 (무료 사용량용)
-// 로그인한 사용자만 호출 가능. 하루 무료 횟수를 넘으면 429.
+// 냉파 레시피 - AI 레시피 추천 + SNS 레시피 가져오기 (관리자 전용)
+// admins 표에 있는 계정만 호출 가능. 그 밖에는 403.
 // 사용자가 자기 Claude 키를 쓰는 경우(BYOK)는 브라우저에서 Anthropic을 직접 호출하므로 이 함수를 거치지 않는다.
 //
 // Secrets (Supabase 대시보드 > Edge Functions > Secrets):
 //   ANTHROPIC_API_KEY  (필수)
 //   CLAUDE_MODEL       (선택, 기본 claude-haiku-4-5-20251001)
-//   DAILY_FREE_LIMIT   (선택, 기본 5)
 //   ALLOWED_ORIGINS    (선택, 쉼표 구분. 기본 https://hyunra.kr,https://hyunra94.github.io)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -14,7 +13,6 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const MODEL = Deno.env.get("CLAUDE_MODEL") || "claude-haiku-4-5-20251001";
-const LIMIT = Number(Deno.env.get("DAILY_FREE_LIMIT") || 5);
 const ORIGINS = (Deno.env.get("ALLOWED_ORIGINS") || "https://hyunra.kr,https://hyunra94.github.io")
   .split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -78,7 +76,13 @@ Deno.serve(async (req) => {
   const { data: { user } } = await userClient.auth.getUser();
   if (!user) return json(req, { error: "로그인이 필요해요", code: "unauthorized" }, 401);
 
-  // 2) 입력 검증 (프롬프트는 서버가 만든다: 무료 키가 범용 챗봇으로 쓰이지 않게)
+  // 서버 키는 관리자(admins 표)만 쓴다. 다른 사람은 자기 키나 AI 앱을 쓴다
+  const admin = createClient(SUPABASE_URL, SERVICE_KEY);
+  const { data: adm, error: admErr } = await admin.from("admins").select("user_id").eq("user_id", user.id).maybeSingle();
+  if (admErr) return json(req, { error: "권한을 확인하지 못했어요" }, 500);
+  if (!adm) return json(req, { error: "설정에서 내 Claude 키를 넣거나 AI 앱에 물어봐 주세요", code: "ownkey" }, 403);
+
+  // 2) 입력 검증 (프롬프트는 서버가 만든다: 서버 키가 범용 챗봇으로 쓰이지 않게)
   let body: any;
   try { body = await req.json(); } catch { return json(req, { error: "잘못된 요청이에요" }, 400); }
   const task = body?.task === "import" ? "import" : "recommend";
@@ -109,18 +113,7 @@ Deno.serve(async (req) => {
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) return json(req, { error: "서버에 Claude 키가 설정되지 않았어요" }, 500);
 
-  // 3) 하루 무료 횟수 (관리자는 무제한)
-  const admin = createClient(SUPABASE_URL, SERVICE_KEY);
-  const { data: adm } = await admin.from("admins").select("user_id").eq("user_id", user.id).maybeSingle();
-  let used = 0;
-  if (!adm) {
-    const { data, error } = await admin.rpc("consume_ai_quota", { p_user: user.id, p_limit: LIMIT });
-    if (error) return json(req, { error: "사용량을 확인하지 못했어요" }, 500);
-    if (data === -1) return json(req, { error: `오늘 무료 AI ${LIMIT}회를 다 썼어요`, code: "quota", limit: LIMIT }, 429);
-    used = data as number;
-  }
-
-  // 4) Claude 호출. 답을 못 받으면 차감한 횟수를 돌려준다
+  // 3) Claude 호출
   let text = "";
   try {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
@@ -134,11 +127,7 @@ Deno.serve(async (req) => {
     if (!text || out.stop_reason === "max_tokens") throw new Error(`incomplete answer: ${out.stop_reason}`);
   } catch (e) {
     console.error(e);
-    if (!adm) {
-      const { error } = await admin.rpc("refund_ai_quota", { p_user: user.id });
-      if (error) console.error("refund", error);
-    }
-    return json(req, { error: "AI 응답을 받지 못했어요. 무료 횟수는 줄지 않았으니 잠시 후 다시 눌러 주세요." }, 502);
+    return json(req, { error: "AI 응답을 받지 못했어요. 잠시 후 다시 눌러 주세요." }, 502);
   }
-  return json(req, { text, used: adm ? null : used, limit: adm ? null : LIMIT, admin: !!adm });
+  return json(req, { text, used: null, limit: null, admin: true });
 });

@@ -26,7 +26,7 @@
 
   const S = {
     user: null, ready: false, loadError: false, tab: 'today', admin: false, ings: [], recipes: [], shop: [], staples: STAPLES.slice(), picks: [],
-    mode: 'fridge', servings: 2, wish: '', ai: { fridge: [], order: [] }, aiErr: '', aiBusy: null, used: null, kakao: false,
+    mode: 'fridge', servings: 2, wish: '', ai: { fridge: [], order: [] }, aiErr: '', aiBusy: null, kakao: false,
     fFilter: 'in', rFilter: 'all', q: '', msg: '', loadedAt: 0,
   };
 
@@ -99,8 +99,9 @@
     <button class="pri">로그인</button><button type="button" class="text" data-a="link">비밀번호 없이 메일로 로그인 링크 받기</button></form>
     <p class="hint" id="loginMsg" role="status">${esc(S.msg)}</p></section>${picksView()}`;
 
-  const apiOn = () => ls.get(API_STORE) === '1'; // 앱 안에서 바로 추천(API 사용). 기본은 꺼짐
-  const quotaText = () => (ls.get(KEY_STORE) ? '내 Claude 키로 추천해요' : S.admin ? '무료 횟수 제한 없음' : S.used === null ? '' : `오늘 무료 AI ${Math.max(0, 5 - S.used)}회 남음`);
+  const apiOn = () => ls.get(API_STORE) === '1' && canApi(); // 앱 안에서 바로 추천(API 사용). 기본은 꺼짐
+  const canApi = () => S.admin || !!ls.get(KEY_STORE); // 서버 키는 관리자만, 다른 사람은 자기 키로
+  const quotaText = () => (ls.get(KEY_STORE) ? '이 기기에 저장한 내 Claude 키로 요금이 나가요' : '서버에 등록한 Claude 키로 요금이 나가요');
   const VIEWS = {
     today() {
       const n = live().length;
@@ -235,8 +236,8 @@
     sheet('설정', `<p class="hint">${esc(S.user.email || S.user.user_metadata?.name || '카카오 사용자')}로 로그인했어요.</p>
       <div class="box" id="noteBox"><h3>레시피 노트에서 가져오기</h3><p class="hint">hyunra.kr/recipe-note 에 적어 둔 레시피를 옮겨 와요. 이미 있는 이름은 건너뛰고, 원래 내용은 그대로 남아요.</p><button type="button" data-a="note">가져오기</button></div>
       ${oldData().length ? `<div class="box"><h3>예전 앱 재료 ${oldData().length}개</h3><button type="button" data-a="old">내 냉장고로 가져오기</button></div>` : ''}
-      <label class="box row"><input type="checkbox" data-a="apiToggle" ${apiOn() ? 'checked' : ''}><span class="grow"><b>앱을 열지 않고 바로 추천받기</b><small class="meta">API를 써요. 끄면 AI 앱으로만 물어봐요.</small></span></label>
-      ${DB.demo ? '<p class="hint">실제 앱에는 여기에 Claude 키와 비밀번호 설정이 있어요.</p>' : `${apiOn() ? `<form data-f="key" class="box"><h3>내 Claude API 키 (선택)</h3><p class="hint">키를 넣으면 무료 횟수 제한 없이 써요. 요금은 내 키로 나가요. 키는 이 기기에만 저장되고 Anthropic으로 바로 보내져요.</p>
+      <label class="box row"><input type="checkbox" data-a="apiToggle" ${ls.get(API_STORE) === '1' ? 'checked' : ''}><span class="grow"><b>앱을 열지 않고 바로 추천받기</b><small class="meta">${S.admin ? '관리자 계정이라 서버에 등록한 키로 바로 써요. 이 기기에 다른 키를 넣어도 돼요.' : '내 Claude API 키를 넣으면 쓸 수 있어요.'}</small></span></label>
+      ${DB.demo ? '<p class="hint">실제 앱에는 여기에 Claude 키와 비밀번호 설정이 있어요.</p>' : `${ls.get(API_STORE) === '1' ? `<form data-f="key" class="box"><h3>내 Claude API 키${S.admin ? ' (선택)' : ''}</h3><p class="hint">요금은 내 키로 나가요. 키는 이 기기에만 저장되고 Anthropic으로 바로 보내져요.</p>
       <input name="key" type="password" autocomplete="off" aria-label="API 키" placeholder="${key ? '저장됨 …' + esc(key.slice(-4)) : 'sk-ant-...'}"><select name="model" aria-label="모델">${AI.MODELS.map(([v, l]) => `<option value="${v}" ${v === model ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <div class="two"><button class="pri">저장</button><button type="button" data-a="keyDel" ${key ? '' : 'disabled'}>키 지우기</button></div></form>` : ''}
       <form data-f="pw" class="box"><h3>비밀번호 정하기·바꾸기</h3><input name="a" type="password" minlength="8" required autocomplete="new-password" placeholder="새 비밀번호 (8자 이상)" aria-label="새 비밀번호"><input name="b" type="password" minlength="8" required autocomplete="new-password" placeholder="한 번 더" aria-label="새 비밀번호 확인"><button>비밀번호 저장</button></form>`}
@@ -296,7 +297,6 @@
       for (const m of ['fridge', 'order']) if (!S.ai[m].length && Array.isArray(saved[m])) S.ai[m] = saved[m].filter((r) => r?.name).map(AI.clean);
     } catch (e) { console.error(e); if (!S.loadedAt) { S.loadError = true; S.ready = true; } else toast('새 내용을 불러오지 못했어요'); }
     render();
-    if (!S.loadError) DB.usedToday(uid).then((n) => { S.used = n; const q = $('#quota'); if (q) q.textContent = quotaText(); }).catch(() => {});
   }
   function guessCat(n) {
     const G = [['유제품·달걀', /우유|계란|달걀|치즈|버터|요거트|크림/], ['양념·소스', /장$|소스|식초|기름|유$|설탕|소금|가루|액젓|케첩|마요/], ['해산물', /새우|오징어|고등어|연어|조개|바지락|굴$|명태|낙지|미역|멸치|갈치|게$/], ['가공식품', /두부|라면|햄|스팸|캔|어묵|만두|김치|소시지|베이컨|면$|밥$|떡|빵/], ['육류', /고기|삼겹|목살|닭|차돌|갈비|안심|등심/], ['채소', /파$|양파|마늘|배추|상추|무$|당근|감자|고구마|버섯|호박|오이|고추|시금치|나물|깻잎|브로콜리|토마토|생강|부추|파프리카/]];
@@ -326,11 +326,10 @@
   async function ask(body, content, signal) {
     const key = DB.demo ? '' : ls.get(KEY_STORE).trim();
     if (key) return AI.direct({ key, content, signal, model: AI.MODELS.some(([v]) => v === ls.get(MODEL_STORE)) ? ls.get(MODEL_STORE) : AI.MODELS[0][0] });
-    const out = await DB.askFree(body, signal);
-    if (typeof out.used === 'number') S.used = out.used;
+    const out = await DB.askServer(body, signal);
     return out.text;
   }
-  const aiError = (e) => ({ quota: `${e?.message} 내일 다시 쓰거나 설정에서 내 Claude 키를 넣을 수 있어요.`, badkey: 'Claude 키가 맞지 않아요. 설정에서 확인해 주세요.', unauthorized: '로그인이 만료됐어요. 다시 로그인해 주세요.', parse: '답을 읽지 못했어요. 한 번 더 눌러 주세요.' }[e?.code] || (e?.code && e.message) || '연결하지 못했어요. 잠시 후 다시 눌러 주세요.');
+  const aiError = (e) => ({ badkey: 'Claude 키가 맞지 않아요. 설정에서 확인해 주세요.', unauthorized: '로그인이 만료됐어요. 다시 로그인해 주세요.', parse: '답을 읽지 못했어요. 한 번 더 눌러 주세요.' }[e?.code] || (e?.code && e.message) || '연결하지 못했어요. 잠시 후 다시 눌러 주세요.');
   const NO_ITEMS = '쓸 수 있는 재료가 없어요. 유통기한이 지난 재료는 추천에 쓰지 않아요.';
   const usable = () => live().map((i) => ({ name: i.name, qty: i.qty || '', dday: dday(i.expiry) })).filter((i) => i.dday === null || i.dday >= 0);
   const keepAi = () => { if (S.user) ls.set(aiKey(), JSON.stringify(S.ai)); };
@@ -574,7 +573,7 @@
     if (S.ready && (u?.id || null) === (S.user?.id || null)) { S.user = u; return; }
     if (S.user && S.user.id === u?.id) return;
     S.aiBusy?.abort(); closeAll();
-    Object.assign(S, { user: u, ready: !u, loadError: false, loadedAt: 0, tab: 'today', admin: false, ings: [], recipes: [], shop: [], staples: STAPLES.slice(), ai: { fridge: [], order: [] }, aiErr: '', aiBusy: null, used: null, q: '', wish: '' });
+    Object.assign(S, { user: u, ready: !u, loadError: false, loadedAt: 0, tab: 'today', admin: false, ings: [], recipes: [], shop: [], staples: STAPLES.slice(), ai: { fridge: [], order: [] }, aiErr: '', aiBusy: null, q: '', wish: '' });
     render();
     if (u) loadAll(); else DB.kakaoOn().then((k) => { S.kakao = k; if (k && !S.user && !/INPUT/.test(document.activeElement?.tagName)) render(); });
   }

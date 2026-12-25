@@ -1,5 +1,5 @@
 /* AI에게 보내는 문구와 답 읽기.
-   내 키로 쓸 때만 여기 문구를 쓰고, 무료 횟수로 쓸 때는 서버 함수(recommend)가 같은 문구를 만든다. */
+   내 키로 쓸 때만 여기 문구를 쓰고, 관리자가 서버 키로 쓸 때는 서버 함수(recommend)가 같은 문구를 만든다. */
 const AI = (() => {
   'use strict';
   const MODELS = [['claude-sonnet-5-6', 'Claude Sonnet 5.6 (품질 우선)'], ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5 (빠르고 저렴)']];

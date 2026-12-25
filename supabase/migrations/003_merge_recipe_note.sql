@@ -47,12 +47,3 @@ grant execute on function chefc_private.list_picks() to anon, authenticated;
 create or replace view public.picks with (security_invoker = true) as
   select id, name, category, link, updated_at from chefc_private.list_picks();
 drop policy "public picks readable" on public.ingredients;
-
--- ── AI 호출이 실패하면 무료 횟수 돌려주기 ────────────
-create function public.refund_ai_quota(p_user uuid)
-returns void language sql security definer set search_path = '' as $$
-  update public.ai_usage set count = greatest(count - 1, 0)
-  where user_id = p_user and day = (now() at time zone 'Asia/Seoul')::date;
-$$;
-revoke all on function public.refund_ai_quota(uuid) from public, anon, authenticated;
-grant execute on function public.refund_ai_quota(uuid) to service_role;

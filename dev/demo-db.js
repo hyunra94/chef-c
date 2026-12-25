@@ -25,21 +25,20 @@ const DB = (() => {
     { name: '제육볶음', minutes: 25, servings: 2, why: '애호박만 사면 푸짐해져요.', ingredients: Core.splitIngs('돼지고기 300g, 양파 1개, 애호박 1/2개, 고추장 2큰술, 간장 1큰술, 설탕 1큰술'), steps: ['고추장, 간장, 설탕을 섞어 돼지고기를 10분 재워요.', '센 불에서 고기를 5분 볶아요.', '양파와 애호박을 넣고 3분 더 볶아요.'], substitutes: ['애호박 대신 양배추를 써도 좋아요'] }],
     import: { name: '들기름 막국수', minutes: 15, servings: 1, ingredients: Core.splitIngs('메밀면 100g, 들기름 2큰술, 간장 1큰술, 깨 1큰술, 김가루 약간'), steps: ['메밀면을 4분 삶아 찬물에 헹궈요.', '들기름과 간장에 버무려요.', '깨와 김가루를 올려요.'], substitutes: [] } };
   const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
-  let staples = null, used = 1;
+  let staples = null;
   const copy = (x) => JSON.parse(JSON.stringify(x));
   return {
     available: true, demo: true, _t: T,
     onUser(cb) { this._cb = cb; setTimeout(() => cb(location.hash === '#login' ? null : { id: 'demo', email: 'demo@example.com' }), 0); },
     async signIn() { this._cb({ id: 'demo', email: 'demo@example.com' }); }, async sendLink() {}, async kakao() {}, async signOut() { this._cb(null); }, async setPassword() {},
     kakaoOn: async () => false,
-    async load() { await wait(); if (this.failLoad) throw new Error('x'); return copy({ ings: T.ingredients, recipes: T.recipes, shop: T.shopping_items, staples, admin: false }); },
+    async load() { await wait(); if (this.failLoad) throw new Error('x'); return copy({ ings: T.ingredients, recipes: T.recipes, shop: T.shopping_items, staples, admin: true }); },
     picks: async () => [{ id: 'p1', name: '들기름', category: '양념·소스', link: 'https://example.com/' }],
-    usedToday: async () => used,
     async insert(t, rows) { await wait(); const r = rows.map((x) => ({ in_fridge: true, done: false, favorite: false, created_at: new Date().toISOString(), ...x, id: id() })); T[t].push(...r); return copy(r); },
     async update(t, i, p) { await wait(); const r = T[t].find((x) => x.id === i); Object.assign(r, p); return copy(r); },
     async remove(t, ids) { await wait(); T[t] = T[t].filter((x) => !ids.includes(x.id)); },
     async saveStaples(_u, l) { staples = l; },
     noteData: async () => null,
-    async askFree(b, signal) { await wait(700); if (signal?.aborted) throw new DOMException('', 'AbortError'); used++; return { text: JSON.stringify(canned[b.task]), used, limit: 5 }; },
+    async askServer(b, signal) { await wait(700); if (signal?.aborted) throw new DOMException('', 'AbortError'); return { text: JSON.stringify(canned[b.task]) }; },
   };
 })();
