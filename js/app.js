@@ -231,10 +231,10 @@
     sheet('설정', `<p class="hint">${esc(S.user.email || S.user.user_metadata?.name || '카카오 사용자')}로 로그인했어요.</p>
       <div class="box" id="noteBox"><h3>레시피 노트에서 가져오기</h3><p class="hint">hyunra.kr/recipe-note 에 적어 둔 레시피를 옮겨 와요. 이미 있는 이름은 건너뛰고, 원래 내용은 그대로 남아요.</p><button type="button" data-a="note">가져오기</button></div>
       ${oldData().length ? `<div class="box"><h3>예전 앱 재료 ${oldData().length}개</h3><button type="button" data-a="old">내 냉장고로 가져오기</button></div>` : ''}
-      <form data-f="key" class="box"><h3>내 Claude API 키 (선택)</h3><p class="hint">키를 넣으면 무료 횟수 제한 없이 써요. 요금은 내 키로 나가요. 키는 이 기기에만 저장되고 Anthropic으로 바로 보내져요.</p>
+      ${DB.demo ? '<p class="hint">실제 앱에는 여기에 Claude 키와 비밀번호 설정이 있어요.</p>' : `<form data-f="key" class="box"><h3>내 Claude API 키 (선택)</h3><p class="hint">키를 넣으면 무료 횟수 제한 없이 써요. 요금은 내 키로 나가요. 키는 이 기기에만 저장되고 Anthropic으로 바로 보내져요.</p>
       <input name="key" type="password" autocomplete="off" aria-label="API 키" placeholder="${key ? '저장됨 …' + esc(key.slice(-4)) : 'sk-ant-...'}"><select name="model" aria-label="모델">${AI.MODELS.map(([v, l]) => `<option value="${v}" ${v === model ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <div class="two"><button class="pri">저장</button><button type="button" data-a="keyDel" ${key ? '' : 'disabled'}>키 지우기</button></div></form>
-      <form data-f="pw" class="box"><h3>비밀번호 정하기·바꾸기</h3><input name="a" type="password" minlength="8" required autocomplete="new-password" placeholder="새 비밀번호 (8자 이상)" aria-label="새 비밀번호"><input name="b" type="password" minlength="8" required autocomplete="new-password" placeholder="한 번 더" aria-label="새 비밀번호 확인"><button>비밀번호 저장</button></form>
+      <form data-f="pw" class="box"><h3>비밀번호 정하기·바꾸기</h3><input name="a" type="password" minlength="8" required autocomplete="new-password" placeholder="새 비밀번호 (8자 이상)" aria-label="새 비밀번호"><input name="b" type="password" minlength="8" required autocomplete="new-password" placeholder="한 번 더" aria-label="새 비밀번호 확인"><button>비밀번호 저장</button></form>`}
       <button type="button" data-a="logout">로그아웃</button>`);
   }
 
@@ -319,7 +319,7 @@
 
   /* ===== AI ===== */
   async function ask(body, content, signal) {
-    const key = ls.get(KEY_STORE).trim();
+    const key = DB.demo ? '' : ls.get(KEY_STORE).trim();
     if (key) return AI.direct({ key, content, signal, model: AI.MODELS.some(([v]) => v === ls.get(MODEL_STORE)) ? ls.get(MODEL_STORE) : AI.MODELS[0][0] });
     const out = await DB.askFree(body, signal);
     if (typeof out.used === 'number') S.used = out.used;

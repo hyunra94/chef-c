@@ -10,4 +10,5 @@ def js(m):
     p = root / ('dev/demo-db.js' if name == 'db' else f'js/{name}.js')
     return '<script>' + p.read_text() + '</script>'
 h = re.sub(r'<script src="js/(\w+)\.js[^"]*"></script>', js, h)
+h = h.replace('</title>', '</title>\n  <meta name="claude:search" content="냉장고 재료로 만들 수 있는 요리를 찾는 레시피 앱의 미리보기. 냉장고 재료와 유통기한, 레시피, 장보기 목록, 단계별 요리 화면과 타이머를 예시 데이터로 눌러볼 수 있다. 민트색의 모바일 앱 화면.">', 1)
 pathlib.Path(sys.argv[1]).write_text(h)
